@@ -116,11 +116,23 @@ function ensure() {
   return ctx;
 }
 
-// Call from a user gesture. Also asks iOS to play even when the silent switch is on.
+// Call from a user gesture. Also asks iOS to play even when the silent switch is on (set once:
+// setting it again on every key press makes iOS reconfigure its audio session).
+let sessionSet = false;
 export function unlock() {
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* unsupported */ }
+  if (!sessionSet) {
+    sessionSet = true;
+    try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch { /* unsupported */ }
+  }
   ensure();
 }
+
+// After the phone was locked or the app was in the background, wake the audio up straight away
+// instead of on the first key press (which would then sound late).
+const wake = () => { if (ctx && document.visibilityState === 'visible' && ctx.state !== 'running') ctx.resume().catch(() => {}); };
+document.addEventListener('visibilitychange', wake);
+window.addEventListener('pageshow', wake);
+window.addEventListener('focus', wake);
 
 export const now = () => ensure().currentTime;
 

@@ -19,30 +19,39 @@ export class Keyboard {
     this.lo = 60;
     this.hi = 72;
 
-    el.addEventListener('pointerdown', (e) => {
+    // Fingers: touch events, one per finger (each changedTouch), so several keys pressed at once all
+    // sound in the same moment. Touch events arrive before pointer events and, with preventDefault,
+    // keep iOS from waiting to see whether two fingers are a zoom or scroll gesture.
+    const touchStart = (e) => {
       e.preventDefault();
-      const m = this.keyAt(e.clientX, e.clientY);
-      this.pointers.set(e.pointerId, m);
-      if (m != null) this.press(m, `p${e.pointerId}`);
+      for (const t of e.changedTouches) this.pointerDown(`t${t.identifier}`, t.clientX, t.clientY);
+    };
+    const touchMove = (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) this.pointerMove(`t${t.identifier}`, t.clientX, t.clientY);
+    };
+    const touchEnd = (e) => {
+      e.preventDefault();
+      for (const t of e.changedTouches) this.pointerUp(`t${t.identifier}`);
+    };
+    el.addEventListener('touchstart', touchStart, { passive: false });
+    el.addEventListener('touchmove', touchMove, { passive: false });
+    el.addEventListener('touchend', touchEnd, { passive: false });
+    el.addEventListener('touchcancel', touchEnd, { passive: false });
+    el.addEventListener('gesturestart', (e) => e.preventDefault()); // iOS pinch
+
+    // Mouse and pen (touch is handled above).
+    el.addEventListener('pointerdown', (e) => {
+      if (e.pointerType === 'touch') return;
+      e.preventDefault();
+      this.pointerDown(`p${e.pointerId}`, e.clientX, e.clientY);
     });
     el.addEventListener('pointermove', (e) => {
-      if (!this.pointers.has(e.pointerId)) return;
-      const m = this.keyAt(e.clientX, e.clientY);
-      const old = this.pointers.get(e.pointerId);
-      if (m === old) return;
-      if (old != null) this.lift(old, `p${e.pointerId}`);
-      this.pointers.set(e.pointerId, m);
-      if (m != null) this.press(m, `p${e.pointerId}`);
+      if (e.pointerType !== 'touch') this.pointerMove(`p${e.pointerId}`, e.clientX, e.clientY);
     });
-    const end = (e) => {
-      if (!this.pointers.has(e.pointerId)) return;
-      const m = this.pointers.get(e.pointerId);
-      this.pointers.delete(e.pointerId);
-      if (m != null) this.lift(m, `p${e.pointerId}`);
-    };
+    const end = (e) => { if (e.pointerType !== 'touch') this.pointerUp(`p${e.pointerId}`); };
     ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => el.addEventListener(t, end));
     el.addEventListener('contextmenu', (e) => e.preventDefault());
-    el.addEventListener('touchstart', (e) => e.preventDefault(), { passive: false });
 
     const typing = (e) => e.target.closest?.('input, textarea, [contenteditable]');
     window.addEventListener('keydown', (e) => {
@@ -61,14 +70,38 @@ export class Keyboard {
     });
   }
 
+  pointerDown(id, x, y) {
+    const m = this.keyAt(x, y);
+    this.pointers.set(id, m);
+    if (m != null) this.press(m, id);
+  }
+
+  // Sliding a finger across the keys (glissando).
+  pointerMove(id, x, y) {
+    if (!this.pointers.has(id)) return;
+    const m = this.keyAt(x, y);
+    const old = this.pointers.get(id);
+    if (m === old) return;
+    if (old != null) this.lift(old, id);
+    this.pointers.set(id, m);
+    if (m != null) this.press(m, id);
+  }
+
+  pointerUp(id) {
+    if (!this.pointers.has(id)) return;
+    const m = this.pointers.get(id);
+    this.pointers.delete(id);
+    if (m != null) this.lift(m, id);
+  }
+
   keyAt(x, y) {
     const k = document.elementFromPoint(x, y)?.closest('.key');
     return k && this.el.contains(k) ? Number(k.dataset.midi) : null;
   }
 
   press(m, src) {
+    this.onDown(m, src); // sound first, then the key's look
     this.setDown(m, 1);
-    this.onDown(m, src);
   }
 
   lift(m, src) {
